@@ -1,0 +1,25 @@
+[server]
+maxUploadSize = 8
+headless = true
+
+[client]
+showErrorDetails = "none"
+toolbarMode = "viewer"
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+primaryColor = "#087F70"
+baseRadius = "0.85rem"
+
+[theme.light]
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F6F5"
+textColor = "#172D2B"
+
+[theme.dark]
+primaryColor = "#39BCA8"
+backgroundColor = "#101A1B"
+secondaryBackgroundColor = "#192728"
+textColor = "#ECF4F2"
