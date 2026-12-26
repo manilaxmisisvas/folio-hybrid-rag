@@ -1,7 +1,6 @@
 """One private workspace per deployment, with atomic local transactions."""
 import json
 import os
-import sqlite3
 import tempfile
 import threading
 import time
@@ -9,6 +8,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import sqlite_vec
+
+try:
+    import pysqlite3 as sqlite3  # Vercel wheel with FTS5 and extension loading
+except ImportError:
+    import sqlite3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chats(

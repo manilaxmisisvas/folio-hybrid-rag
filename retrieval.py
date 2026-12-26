@@ -2,7 +2,6 @@ from contextlib import closing
 import hashlib
 import io
 import re
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from zipfile import ZipFile, BadZipFile
@@ -16,6 +15,7 @@ from tokenizers import Tokenizer
 
 from guardrails import checked_text, document_sections
 from models import ENCODER, artifact
+from storage import sqlite3
 
 
 def pages(name, data):

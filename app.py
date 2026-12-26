@@ -2,7 +2,6 @@ import hmac
 import html
 import json
 import logging
-import sqlite3
 import os
 import re
 import threading
@@ -17,7 +16,7 @@ from controls import chat_row, response_actions, sources
 from guardrails import REFUSAL, check, local_note, reply
 from models import ENCODER, RANKER, Model
 from retrieval import ingest, retrieve, sample_id
-from storage import open_workspace
+from storage import open_workspace, sqlite3
 
 for name, value in dotenv_values(".env").items():
     # Backup settings are read on demand so a newly added key works immediately.
@@ -234,7 +233,8 @@ try:
     db = workspace()
     docs = db.documents()
     chats = db.chats()
-except Exception:
+except Exception as exc:
+    logging.error("Workspace failed (%s, errno=%s)", type(exc).__name__, getattr(exc, "errno", None))
     st.error("Workspace unavailable. Check storage credentials, bucket permissions and SQLite support.")
     st.stop()
 
