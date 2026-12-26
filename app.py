@@ -12,7 +12,7 @@ from pathlib import Path
 import streamlit as st
 from dotenv import dotenv_values
 
-from controls import chat_row, response_actions, sources
+from controls import chat_row, export_chat, response_actions, sources
 from guardrails import REFUSAL, check, local_note, reply
 from models import ENCODER, RANKER, Model
 from retrieval import ingest, retrieve, sample_id
@@ -329,9 +329,10 @@ if current:
                 upload_document()
     title, menu = st.columns([9, 1])
     title.text(current["title"])
-    menu.download_button(":material/download:", json.dumps(history, ensure_ascii=False, indent=2),
-                         file_name=f"folio-chat-{state.chat}.json", mime="application/json",
-                         help="Export conversation", on_click="ignore", type="tertiary")
+    with menu:
+        export_chat(data={"content": json.dumps(history, ensure_ascii=False, indent=2),
+                          "filename": f"folio-chat-{state.chat}.json"},
+                    key=f"export{state.chat}", width=36, height=36)
     st.divider()
     for turn in history:
         user_message(turn["question"])

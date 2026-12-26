@@ -7,6 +7,28 @@ import streamlit as st
 from guardrails import check
 
 
+# Streamlit media URLs are local to one worker. Build the download in the
+# signed-in browser so it needs no second request to the same worker.
+export_chat = st.components.v2.component(
+    "folio_export",
+    html="""<a aria-label="Export conversation" title="Export conversation">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+           stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+        <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
+      </svg></a>""",
+    css="""a {display:grid;place-items:center;box-sizing:border-box;width:36px;height:36px;
+              border:1px solid var(--st-border-color);border-radius:9px;color:var(--st-text-color)}
+           a:hover {background:var(--st-secondary-background-color)}""",
+    js="""export default function({parentElement, data}) {
+        const link = parentElement.querySelector('a');
+        const url = URL.createObjectURL(new Blob([data.content], {type:'application/json'}));
+        link.href = url;
+        link.download = data.filename;
+        return () => URL.revokeObjectURL(url);
+    }""",
+)
+
+
 copy_answer = st.components.v2.component(
     "folio_copy",
     html="""<button aria-label="Copy answer" title="Copy answer" type="button">
