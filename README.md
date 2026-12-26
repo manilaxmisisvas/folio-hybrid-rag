@@ -36,6 +36,12 @@ Gemini streams structured answers over server-sent events. Folio buffers each st
 - Saved context belongs to one conversation and is removed with it. It does not change the document or the vector index. Each Gemini request may include up to four recent turns plus the last 32 context messages within a 12,000-character budget. Older notes remain visible in history. User-provided facts can be cited as **You shared in this chat**. Acknowledgements and greetings do not require a document citation. Model classification can be imperfect.
 - Everyone with the workspace password can see these conversations. Share only information you intend to store and send to your configured Gemini projects.
 
+## Vercel
+
+The Vercel function in `api/index.py` runs Streamlit through its ASGI interface. Route all requests through this function, including the Streamlit WebSocket. Use the repository root and the Other framework preset. The deployment uses Python 3.12. Set APP_PASSWORD, GEMINI_API_KEY, GEMINI_BACKUP_API_KEY and model names in Vercel production environment settings. Keep .env private.
+
+Vercel uploads are limited to 4 MB in Folio. The function uses temporary storage for model downloads and local SQLite. Files, chat state and login sessions may reset on cold starts, scale-out or WebSocket reconnection. Use a private S3-compatible bucket for persistent snapshots with one writer as described below. No local database or documents ship with the deployment.
+
 ## Deploy on Streamlit Community Cloud
 
 1. Push the source files, `requirements.txt`, `sample.md`, `style.css` and `.streamlit/config.toml` to a GitHub repository. Keep `.env`, `.streamlit/secrets.toml`, databases, logs and caches private. Keep the included .gitignore.

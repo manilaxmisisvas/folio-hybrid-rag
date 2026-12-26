@@ -124,8 +124,9 @@ def add_file(name, data):
 
 
 def upload_document():
+    limit = 4 if os.getenv("VERCEL") else 8
     file = st.file_uploader("Upload document", type=["pdf", "docx", "txt", "md"],
-                            key=f"upload{state.upload_id}", max_upload_size=8)
+                            key=f"upload{state.upload_id}", max_upload_size=limit)
     if file is not None:
         add_file(file.name, file.getvalue())
     if "upload_error" in state:
@@ -237,6 +238,9 @@ except Exception:
     st.error("Workspace unavailable. Check storage credentials, bucket permissions and SQLite support.")
     st.stop()
 
+if os.getenv("VERCEL") and not db.remote:
+    st.caption("Temporary storage · Chats and files can disappear when the server restarts or changes.")
+
 if db.dirty:
     st.error("Remote save failed. Changes are local and may be lost on restart. Check the bucket before continuing.")
     if st.button("Retry remote save"):
@@ -277,7 +281,7 @@ with st.sidebar:
             include_sample = st.toggle("Include sample handbook", False)
         st.caption("Hybrid combines BM25 and semantic results with reciprocal rank fusion.")
         st.caption("Choose Light or Dark in the ⋮ menu → Settings → Theme.")
-        st.caption("Remote snapshots enabled" if db.remote else "Local SQLite · ephemeral on Community Cloud")
+        st.caption("Remote snapshots enabled" if db.remote else "Local SQLite · temporary on serverless hosts")
         if st.button("Sign out", icon=":material/logout:"):
             state.clear()
             st.rerun()
@@ -304,7 +308,7 @@ if state.view != "chat":
             state.view = "chat"
             st.rerun()
     if uploading:
-        st.caption("Choose a PDF, DOCX, TXT or Markdown file up to 8 MB. Indexing starts automatically.")
+        st.caption("Choose a PDF, DOCX, TXT or Markdown file. Indexing starts automatically.")
         if focus is not None:
             st.caption("This chat stays focused on its original file. Use Library to chat with the new upload.")
         upload_panel()

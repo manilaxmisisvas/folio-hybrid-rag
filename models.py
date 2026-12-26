@@ -15,7 +15,8 @@ RANKER = ("cross-encoder/ms-marco-MiniLM-L2-v2", "1b5cd67b15209f24824c50370e0397
 
 def artifact(model, name):
     repo, revision = model
-    directory = Path(".models") / revision
+    root = Path(tempfile.gettempdir()) / "folio-models" if os.getenv("VERCEL") else Path(".models")
+    directory = root / revision
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / Path(name).name
     if not path.exists():

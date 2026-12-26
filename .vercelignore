@@ -1,0 +1,14 @@
+.env*
+.streamlit/secrets.toml
+data/
+.models/
+.venv/
+**/__pycache__/
+*.log
+*.zip
+*.sqlite*
+*.db*
+*.pem
+*.key
+test_app.py
+README.md

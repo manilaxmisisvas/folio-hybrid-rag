@@ -158,4 +158,5 @@ def open_workspace():
                               region_name=os.getenv("S3_REGION", "auto"),
                               aws_access_key_id=os.environ["S3_ACCESS_KEY"],
                               aws_secret_access_key=os.environ["S3_SECRET_KEY"])
-    return Workspace(remote=remote)
+    path = Path(tempfile.gettempdir()) / "folio.sqlite" if os.getenv("VERCEL") else "data/workspace.sqlite"
+    return Workspace(path, remote=remote)
