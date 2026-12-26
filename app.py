@@ -1,9 +1,9 @@
-import hmac
 import html
 import json
 import logging
 import os
 import re
+import secrets
 import threading
 import time
 from collections import defaultdict, deque
@@ -29,9 +29,21 @@ st.html(Path("style.css"))
 BRAND = """<div class="brand"><span class="mark"><i></i><i></i><i></i></span>Folio</div>"""
 
 
-@st.cache_resource
 def workspace():
-    return open_workspace()
+    if "visitor_db" not in state:
+        hosted = bool(os.getenv("VERCEL"))
+        token = st.context.cookies.get("__Host-folio" if hosted else "folio_browser", "")
+        if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{64}", token):
+            token = secrets.token_hex(32)
+            # Standalone Streamlit has no ASGI middleware. Only interpolate
+            # fresh server-generated hex, never values from a visitor.
+            if not hosted:
+                st.html(f"""<script>
+                    document.cookie = "folio_browser={token}; Path=/; Max-Age=2592000; SameSite=Lax"
+                        + (location.protocol === "https:" ? "; Secure" : "");
+                </script>""", unsafe_allow_javascript=True)
+        state.visitor_db = open_workspace(token)
+    return state.visitor_db
 
 
 @st.cache_resource
@@ -55,31 +67,6 @@ def allow(action, cap, seconds=60):
             return False
         q.append(now)
         return True
-
-
-def authenticate():
-    password = os.getenv("APP_PASSWORD", "")
-    if state.get("signed_in") and time.monotonic() - state.get("last", 0) > 3600:
-        state.clear()
-    if not state.get("signed_in"):
-        st.html(BRAND)
-        st.title("Your document workspace")
-        if len(password) < 12:
-            st.info("Set APP_PASSWORD to at least 12 characters in .env or Streamlit Secrets and restart.")
-            st.stop()
-        with st.form("login", clear_on_submit=True):
-            supplied = st.text_input("Workspace password", type="password")
-            if st.form_submit_button("Sign in", type="primary", width="stretch"):
-                if not allow("login", 10):
-                    st.error("Too many attempts. Please wait one minute.")
-                elif hmac.compare_digest(password.encode(), supplied.encode()):
-                    state.signed_in = True
-                    state.last = time.monotonic()
-                    st.rerun()
-                else:
-                    st.error("Incorrect password.")
-        st.stop()
-    state.last = time.monotonic()
 
 
 def switch(chat=None, document_id=None):
@@ -205,6 +192,10 @@ def show_reply(question, history, results, acknowledgement=None):
 
         def reveal(text):
             nonlocal shown
+            if not text:
+                shown = ""
+                slot.html(assistant_bubble("", streaming=True))
+                return
             if not text.startswith(shown):
                 shown = ""
             visible = len(shown)
@@ -228,7 +219,6 @@ def show_reply(question, history, results, acknowledgement=None):
             raise
 
 
-authenticate()
 try:
     db = workspace()
     docs = db.documents()
@@ -282,9 +272,7 @@ with st.sidebar:
         st.caption("Hybrid combines BM25 and semantic results with reciprocal rank fusion.")
         st.caption("Choose Light or Dark in the ⋮ menu → Settings → Theme.")
         st.caption("Remote snapshots enabled" if db.remote else "Local SQLite · temporary on serverless hosts")
-        if st.button("Sign out", icon=":material/logout:"):
-            state.clear()
-            st.rerun()
+        st.caption("Chats and files are tied to this browser. Clearing cookies removes access.")
     st.divider()
     if chats:
         term = st.text_input("Search chats", placeholder="Search chats", label_visibility="collapsed",

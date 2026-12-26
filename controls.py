@@ -8,7 +8,7 @@ from guardrails import check
 
 
 # Streamlit media URLs are local to one worker. Build the download in the
-# signed-in browser so it needs no second request to the same worker.
+# current browser so it needs no second request to the same worker.
 export_chat = st.components.v2.component(
     "folio_export",
     html="""<a aria-label="Export conversation" title="Export conversation">

@@ -9,7 +9,7 @@ from unittest.mock import patch, Mock
 from guardrails import check, answer, validate, REFUSAL, document_sections, reply, chat_notes, local_note
 from models import Model, ENCODER, RANKER
 from retrieval import fuse, ingest, retrieve
-from storage import Workspace
+from storage import Workspace, open_workspace
 
 
 def response(text="Retry after 30 seconds.", ref="E1"):
@@ -188,10 +188,12 @@ class Pipeline(unittest.TestCase):
         remote = Mock()
         remote.get_object.return_value = {"Body": io.BytesIO(self.db.path.read_bytes()), "ETag": "old"}
         remote.put_object.return_value = {"ETag": "new"}
-        db = Workspace(remote=remote)
+        db = Workspace(self.db.path, remote=remote)
         self.addCleanup(db.temp.cleanup)
         self.assertEqual(db.chats()[0]["title"], "first")
         db.save(None, "second", "new", [])
+        self.assertEqual(remote.get_object.call_args.kwargs["Key"], "visitors/test.sqlite")
+        self.assertEqual(remote.put_object.call_args.kwargs["Key"], "visitors/test.sqlite")
         self.assertEqual(remote.put_object.call_args.kwargs["IfMatch"], "old")
         remote.put_object.side_effect = OSError()
         db.update(1, "pin")
@@ -280,7 +282,56 @@ class Pipeline(unittest.TestCase):
                 answer("How?", [], sources)
             self.assertEqual(post.call_count, attempts)
 
-    @patch.dict(os.environ, {"APP_PASSWORD": "test-password-123", "GEMINI_API_KEY": "test"})
+    @patch.dict(os.environ, {"VERCEL": "1", "S3_BUCKET": ""})
+    def test_browser_workspaces(self):
+        with patch("storage.tempfile.gettempdir", return_value=str(self.db.path.parent)):
+            a = open_workspace("a" * 64)
+            b = open_workspace("b" * 64)
+            self.assertNotEqual(a.path, b.path)
+            self.assertFalse(b.path.exists())
+            a.save(None, "private question", "answer", [])
+            ingest(a, "private.txt", b"Private notes on the exhibit.", self.enc)
+            self.assertFalse(b.documents())
+            self.assertFalse(b.history(1))
+            self.assertFalse(b.chats())
+            self.assertFalse(b.path.exists())
+            reopened = open_workspace("a" * 64)
+            self.assertEqual(reopened.documents()[0]["name"], "private.txt")
+            self.assertEqual(reopened.history(1)[0]["answer"], "answer")
+            for token in ("", "../workspace", "x" * 64):
+                with self.assertRaises(ValueError):
+                    open_workspace(token)
+
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "first", "GEMINI_BACKUP_API_KEY": "second"})
+    @patch("guardrails.requests.post")
+    def test_stream_quota(self, post):
+        def exhausted():
+            result = Mock(status_code=200)
+            result.iter_lines.return_value = [b'data: {"error":{"status":"RESOURCE_EXHAUSTED"}}', b""]
+            return result
+        sources = [{"body": "Please retry after 30 seconds."}]
+        post.side_effect = [exhausted(), response()]
+        self.assertEqual(answer("How?", [], sources), "Retry after 30 seconds. [1]")
+        post.side_effect = [Mock(status_code=429), exhausted()]
+        with self.assertRaisesRegex(ValueError, "Gemini is currently unavailable. Please come back later."):
+            answer("How?", [], sources)
+        self.assertEqual(post.call_count, 4)
+
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "first", "GEMINI_BACKUP_API_KEY": "second"})
+    @patch("guardrails.requests.post")
+    def test_quota_warning(self, post):
+        from streamlit.testing.v1 import AppTest
+        post.side_effect = [Mock(status_code=429), Mock(status_code=429)]
+        with patch("storage.open_workspace", return_value=self.db):
+            at = AppTest.from_file("app.py", default_timeout=60).run()
+            at.chat_input[0].set_value("What are the hours?").run()
+            self.assertFalse(at.exception)
+            self.assertEqual(post.call_count, 2)
+            self.assertEqual(at.warning[0].value, "Gemini is currently unavailable. Please come back later.")
+            self.assertFalse(self.db.chats())
+            self.assertIn("Retry question", [b.label for b in at.button])
+
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "test"})
     @patch("guardrails.requests.post")
     def test_interface(self, post):
         from streamlit.testing.v1 import AppTest
@@ -288,9 +339,9 @@ class Pipeline(unittest.TestCase):
         with patch("storage.open_workspace", return_value=self.db):
             at = AppTest.from_file("app.py", default_timeout=60).run()
             self.assertFalse(at.exception)
-            at.text_input[0].set_value("test-password-123")
-            at.button[0].click().run()
-            self.assertFalse(at.exception)
+            self.assertTrue(at.chat_input)
+            self.assertFalse(at.text_input)
+            self.assertFalse({"Sign in", "Sign out"} & {b.label for b in at.button})
             def click(label):
                 next(b for b in at.button if b.label == label).click().run()
                 self.assertFalse(at.exception)

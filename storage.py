@@ -1,4 +1,5 @@
-"""One private workspace per deployment, with atomic local transactions."""
+"""Browser-scoped SQLite workspaces with atomic local transactions."""
+import hashlib
 import json
 import os
 import tempfile
@@ -30,18 +31,19 @@ CREATE VIRTUAL TABLE IF NOT EXISTS vectors USING vec0(embedding float[384] dista
 
 
 class Workspace:
-    def __init__(self, path="data/workspace.sqlite", remote=None):
+    def __init__(self, path, remote=None):
         self.lock = threading.RLock()
         self.remote = remote
         self.dirty = False
         self.etag = None
+        self.object_key = f"visitors/{Path(path).name}"
         if remote:
             # The bucket is authoritative. Never overwrite a local-only workspace.
             self.temp = tempfile.TemporaryDirectory()
             path = Path(self.temp.name) / "remote.sqlite"
             from botocore.exceptions import ClientError
             try:
-                obj = remote.get_object(Bucket=os.environ["S3_BUCKET"], Key="workspace.sqlite")
+                obj = remote.get_object(Bucket=os.environ["S3_BUCKET"], Key=self.object_key)
                 self.etag = obj["ETag"]
                 with obj["Body"] as body:
                     path.write_bytes(body.read())
@@ -50,15 +52,19 @@ class Workspace:
                     raise
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect() as db:
-            db.executescript(SCHEMA)
-            if "feedback" not in {r["name"] for r in db.execute("PRAGMA table_info(turns)")}:
-                db.execute("ALTER TABLE turns ADD COLUMN feedback INTEGER DEFAULT 0 CHECK(feedback IN (-1,0,1))")
-            if "kind" not in {r["name"] for r in db.execute("PRAGMA table_info(turns)")}:
-                db.execute("ALTER TABLE turns ADD COLUMN kind TEXT NOT NULL DEFAULT 'answer'")
-            if "document_id" not in {r["name"] for r in db.execute("PRAGMA table_info(chats)")}:
-                db.execute("ALTER TABLE chats ADD COLUMN document_id INTEGER")
-            db.execute("PRAGMA journal_mode=DELETE")
+        # Page views alone should not allocate a vector database on disk.
+        self.initialized = False
+
+    @staticmethod
+    def initialize(db):
+        db.executescript(SCHEMA)
+        if "feedback" not in {r["name"] for r in db.execute("PRAGMA table_info(turns)")}:
+            db.execute("ALTER TABLE turns ADD COLUMN feedback INTEGER DEFAULT 0 CHECK(feedback IN (-1,0,1))")
+        if "kind" not in {r["name"] for r in db.execute("PRAGMA table_info(turns)")}:
+            db.execute("ALTER TABLE turns ADD COLUMN kind TEXT NOT NULL DEFAULT 'answer'")
+        if "document_id" not in {r["name"] for r in db.execute("PRAGMA table_info(chats)")}:
+            db.execute("ALTER TABLE chats ADD COLUMN document_id INTEGER")
+        db.execute("PRAGMA journal_mode=DELETE")
 
     @contextmanager
     def connect(self, write=False):
@@ -73,6 +79,9 @@ class Workspace:
                 db.enable_load_extension(False)
                 db.execute("PRAGMA foreign_keys=ON")
                 db.execute("PRAGMA secure_delete=ON")
+                if not self.initialized:
+                    self.initialize(db)
+                    self.initialized = True
                 with db:
                     yield db
             finally:
@@ -89,12 +98,14 @@ class Workspace:
         with self.lock:
             condition = {"IfMatch": self.etag} if self.etag else {"IfNoneMatch": "*"}
             with self.path.open("rb") as stream:
-                obj = self.remote.put_object(Bucket=os.environ["S3_BUCKET"], Key="workspace.sqlite",
+                obj = self.remote.put_object(Bucket=os.environ["S3_BUCKET"], Key=self.object_key,
                                              Body=stream, **condition)
             self.etag = obj["ETag"]
             self.dirty = False
 
     def rows(self, sql, *args):
+        if not self.path.exists():
+            return []
         with self.connect() as db:
             return [dict(r) for r in db.execute(sql, args)]
 
@@ -154,7 +165,10 @@ class Workspace:
             db.execute("DELETE FROM documents WHERE id=?", (doc,))
 
 
-def open_workspace():
+def open_workspace(token):
+    if not isinstance(token, str) or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
+        raise ValueError("Invalid browser token.")
+    filename = hashlib.sha256(token.encode("ascii")).hexdigest() + ".sqlite"
     remote = None
     if os.getenv("S3_BUCKET"):
         import boto3
@@ -162,5 +176,5 @@ def open_workspace():
                               region_name=os.getenv("S3_REGION", "auto"),
                               aws_access_key_id=os.environ["S3_ACCESS_KEY"],
                               aws_secret_access_key=os.environ["S3_SECRET_KEY"])
-    path = Path(tempfile.gettempdir()) / "folio.sqlite" if os.getenv("VERCEL") else "data/workspace.sqlite"
-    return Workspace(path, remote=remote)
+    root = Path(tempfile.gettempdir()) / "folio" if os.getenv("VERCEL") else Path("data")
+    return Workspace(root / "visitors" / filename, remote=remote)

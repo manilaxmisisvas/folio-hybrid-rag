@@ -227,29 +227,9 @@ def render_reply(payload, sources, evidence, notes):
     return check("\n\n".join([*intro, result]), 8000), kind
 
 
-def generate(key, model, body):
-    def send(api_key, model_id):
-        if not re.fullmatch(r"[a-zA-Z0-9._-]+", model_id):
-            raise ValueError("Use a Gemini model ID without the models/ prefix.")
-        return requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:streamGenerateContent?alt=sse",
-            headers={"x-goog-api-key": api_key, "Accept": "text/event-stream"},
-            json=body, stream=True, timeout=(8, 65), allow_redirects=False)
-
-    response = send(key, model)
-    if response.status_code != 429:
-        return response
-    response.close()
-    local = dotenv_values(".env")
-    backup = (os.getenv("GEMINI_BACKUP_API_KEY") or local.get("GEMINI_BACKUP_API_KEY") or "").strip()
-    if not backup or backup == key:
-        raise ValueError("Gemini quota reached. Wait or configure a distinct GEMINI_BACKUP_API_KEY.")
-    backup_model = os.getenv("GEMINI_BACKUP_MODEL") or local.get("GEMINI_BACKUP_MODEL") or model
-    response = send(backup, backup_model)
-    if response.status_code == 429:
-        response.close()
-        raise ValueError("Both Gemini projects are rate limited. Please try again later.")
-    return response
+class QuotaExceeded(ValueError):
+    def __init__(self):
+        super().__init__("Gemini is currently unavailable. Please come back later.")
 
 
 def events(response):
@@ -275,6 +255,9 @@ def read_reply(response, sources, evidence, notes, on_text):
         if data.get("promptFeedback", {}).get("blockReason"):
             raise ValueError("Gemini declined this prompt. Try rephrasing the question.")
         if "error" in data:
+            error = data["error"]
+            if isinstance(error, dict) and (error.get("code") == 429 or error.get("status") == "RESOURCE_EXHAUSTED"):
+                raise QuotaExceeded()
             raise ValueError("Gemini interrupted the response. Please retry.")
         if not data.get("candidates"):
             continue
@@ -324,12 +307,32 @@ def reply(question, history, sources, on_text=None):
                                  "maxOutputTokens": 4096, "temperature": 0.15},
             "safetySettings": [{"category": "HARM_CATEGORY_" + c, "threshold": "BLOCK_MEDIUM_AND_ABOVE"}
                                for c in ("HARASSMENT", "HATE_SPEECH", "SEXUALLY_EXPLICIT", "DANGEROUS_CONTENT")]}
-    try:
-        with closing(generate(key, model, body)) as response:
+    def generate(api_key, model_id):
+        if not re.fullmatch(r"[a-zA-Z0-9._-]+", model_id):
+            raise ValueError("Invalid Gemini model configuration.")
+        with closing(requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:streamGenerateContent?alt=sse",
+                headers={"x-goog-api-key": api_key, "Accept": "text/event-stream"},
+                json=body, stream=True, timeout=(8, 65), allow_redirects=False)) as response:
+            if response.status_code == 429:
+                raise QuotaExceeded()
             if response.status_code in (400, 401, 403, 404):
-                raise ValueError("Gemini rejected the request. Check your API key and model settings.")
+                raise ValueError("Gemini rejected the request. Please try again later.")
             response.raise_for_status()
             return read_reply(response, sources, evidence, notes, on_text)
+
+    try:
+        try:
+            return generate(key, model)
+        except QuotaExceeded:
+            local = dotenv_values(".env")
+            backup = (os.getenv("GEMINI_BACKUP_API_KEY") or local.get("GEMINI_BACKUP_API_KEY") or "").strip()
+            if not backup or backup == key:
+                raise
+            if on_text:
+                on_text("")  # Discard any partial preview from the first stream.
+            backup_model = os.getenv("GEMINI_BACKUP_MODEL") or local.get("GEMINI_BACKUP_MODEL") or model
+            return generate(backup, backup_model)
     except (requests.RequestException, KeyError, TypeError, IndexError, json.JSONDecodeError):
         raise ValueError("No complete, safe response from Gemini. Try again later.") from None
 
